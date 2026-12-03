@@ -274,8 +274,8 @@ public sealed partial class HomeViewModel : ObservableObject
 
     public bool HasUrlInput => !string.IsNullOrWhiteSpace(UrlInput);
     public bool HasVideoInfo => CurrentVideo is not null;
-    public bool IsSingleVideo => CurrentVideo is { IsPlaylist: false };
-    public bool IsPlaylistInfo => CurrentVideo is { IsPlaylist: true };
+    public bool IsSingleVideo => CurrentVideo is { IsPlaylist: false, IsImageGallery: false };
+    public bool IsPlaylistInfo => CurrentVideo is { IsPlaylist: true } or { IsImageGallery: true };
     public bool IsCustomMode => SelectedPresetIndex == 4;
     public bool IsAudioPreset => SelectedPresetIndex == 3;
     public bool IsPreset0 => SelectedPresetIndex == 0;
@@ -371,7 +371,11 @@ public sealed partial class HomeViewModel : ObservableObject
         get
         {
             if (CurrentVideo is not null)
+            {
+                if (CurrentVideo.IsImageGallery)
+                    return $"下载全部图片 ({CurrentVideo.ImageItems.Count})";
                 return CurrentVideo.IsPlaylist ? "下载播放列表" : "开始下载";
+            }
 
             var urls = ExtractUrls(UrlInput);
             if (urls.Count > 1)
@@ -409,14 +413,25 @@ public sealed partial class HomeViewModel : ObservableObject
         }
     }
 
-    public string PlaylistNoticeText => CurrentVideo is { IsPlaylist: true }
-        ? $"播放列表共 {CurrentVideo.PlaylistCount} 个条目。可通过「播放列表范围」指定子集（如 1-5,8），留空默认下载全部。"
-        : string.Empty;
+    public string PlaylistNoticeText => CurrentVideo switch
+    {
+        { IsImageGallery: true } =>
+            $"Instagram 图集共 {CurrentVideo.ImageItems.Count} 项，下载时会自动在保存目录下新建专属子目录。可通过「下载范围」筛选指定序号（如 1-3,5），留空默认下载全部。",
+        { IsPlaylist: true } =>
+            $"播放列表共 {CurrentVideo.PlaylistCount} 个条目。可通过「播放列表范围」指定子集（如 1-5,8），留空默认下载全部。",
+        _ => string.Empty
+    };
 
     public string SelectionSummaryText
     {
         get
         {
+            if (CurrentVideo is { IsImageGallery: true })
+            {
+                var range = string.IsNullOrWhiteSpace(PlaylistItems) ? "全部图片" : $"范围 {PlaylistItems}";
+                return $"Instagram 图集原图下载（{CurrentVideo.ImageItems.Count} 项 · {range} · 自动新建子目录）";
+            }
+
             if (CurrentVideo is { IsPlaylist: true })
             {
                 var range = string.IsNullOrWhiteSpace(PlaylistItems) ? "全部条目" : $"范围 {PlaylistItems}";
@@ -450,6 +465,8 @@ public sealed partial class HomeViewModel : ObservableObject
         var url = ExtractUrls(UrlInput).FirstOrDefault();
         if (!string.IsNullOrEmpty(url))
         {
+            if (url.Contains("instagram.com", StringComparison.OrdinalIgnoreCase) || url.Contains("instagr.am", StringComparison.OrdinalIgnoreCase))
+                return "https://www.instagram.com/accounts/login/";
             if (url.Contains("bilibili.com", StringComparison.OrdinalIgnoreCase))
                 return "https://www.bilibili.com/";
             if (url.Contains("x.com", StringComparison.OrdinalIgnoreCase) || url.Contains("twitter.com", StringComparison.OrdinalIgnoreCase))
@@ -701,9 +718,11 @@ public sealed partial class HomeViewModel : ObservableObject
 
             CurrentVideo = info;
             PopulateVideoInfo(info);
-            StatusMessage = info.IsPlaylist
-                ? $"解析完成：播放列表共 {info.PlaylistCount} 项"
-                : $"解析完成：找到 {info.Formats.Count} 个可用格式";
+            StatusMessage = info.IsImageGallery
+                ? $"解析完成：Instagram 图集共 {info.ImageItems.Count} 项（下载时自动新建子目录）"
+                : info.IsPlaylist
+                    ? $"解析完成：播放列表共 {info.PlaylistCount} 项"
+                    : $"解析完成：找到 {info.Formats.Count} 个可用格式";
         }
         catch (OperationCanceledException)
         {
@@ -808,19 +827,27 @@ public sealed partial class HomeViewModel : ObservableObject
             ? PlaylistParseMode.FullPlaylist
             : CurrentPlaylistMode;
 
+        var isGallery = !forDirectUrl && CurrentVideo is { IsImageGallery: true };
+        var effectiveSummary = isGallery && CurrentVideo is not null
+            ? $"图集 · {CurrentVideo.ImageItems.Count} 项"
+            : summary;
+
         return new DownloadRequest
         {
             Url = url,
             Title = title,
             ThumbnailUrl = thumbnail,
             Extractor = extractor,
+            PostId = !forDirectUrl ? (CurrentVideo?.VideoId ?? string.Empty) : string.Empty,
+            IsImageGallery = isGallery,
+            ImageItems = isGallery && CurrentVideo is not null ? [.. CurrentVideo.ImageItems] : [],
             OutputDirectory = OutputDirectory,
             OutputTemplate = _settings.Current.OutputTemplate,
             UseArchive = UseArchive,
             NoMtime = NoMtime,
             FormatSpec = fmtSpec,
             FormatSort = fmtSort,
-            FormatSummary = summary,
+            FormatSummary = effectiveSummary,
             Container = string.IsNullOrEmpty(containerOverride) ? SelectedContainer : containerOverride,
             RemuxVideo = RemuxVideo,
             AudioOnly = audioOnly,
@@ -900,7 +927,7 @@ public sealed partial class HomeViewModel : ObservableObject
         SelectedAudioFormatOption = null;
         SelectedCombinedFormat = null;
 
-        if (info.IsPlaylist)
+        if (info.IsPlaylist || info.IsImageGallery)
         {
             foreach (var entry in info.PlaylistEntries)
                 PlaylistEntries.Add(entry);

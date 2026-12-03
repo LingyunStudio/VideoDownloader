@@ -46,6 +46,7 @@
                         <TextBlock Text="快捷登录：" Style="{StaticResource CaptionMutedStyle}" VerticalAlignment="Center" Margin="0,0,2,0" />
                         <Button Content="YouTube" Tag="https://www.youtube.com/" Click="QuickSite_Click" Padding="10,4" />
                         <Button Content="Bilibili" Tag="https://www.bilibili.com/" Click="QuickSite_Click" Padding="10,4" />
+                        <Button Content="Instagram" Tag="https://www.instagram.com/accounts/login/" Click="QuickSite_Click" Padding="10,4" />
                         <Button Content="X (Twitter)" Tag="https://x.com/login" Click="QuickSite_Click" Padding="10,4" />
                         <Button Content="抖音" Tag="https://www.douyin.com/" Click="QuickSite_Click" Padding="10,4" />
                         <Button Content="TikTok" Tag="https://www.tiktok.com/" Click="QuickSite_Click" Padding="10,4" />

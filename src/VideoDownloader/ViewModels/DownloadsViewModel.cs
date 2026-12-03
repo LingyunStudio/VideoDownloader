@@ -75,13 +75,17 @@ public sealed partial class DownloadsViewModel : ObservableObject
 
         try
         {
-            if (!string.IsNullOrEmpty(item.OutputFilePath) && File.Exists(item.OutputFilePath))
+            if (!string.IsNullOrEmpty(item.OutputFilePath) && Directory.Exists(item.OutputFilePath))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{item.OutputFilePath}\"") { UseShellExecute = true });
+            }
+            else if (!string.IsNullOrEmpty(item.OutputFilePath) && File.Exists(item.OutputFilePath))
             {
                 Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{item.OutputFilePath}\"") { UseShellExecute = true });
             }
             else if (Directory.Exists(item.Request.OutputDirectory))
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", item.Request.OutputDirectory) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{item.Request.OutputDirectory}\"") { UseShellExecute = true });
             }
         }
         catch (Exception ex)

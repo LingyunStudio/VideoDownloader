@@ -9,6 +9,7 @@ namespace VideoDownloader.Services;
 public sealed class DownloadQueueService
 {
     private readonly YtDlpService _ytDlp;
+    private readonly InstagramImageService _instagramImages;
     private readonly HistoryService _history;
     private readonly SettingsService _settings;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeTokens = new();
@@ -21,10 +22,12 @@ public sealed class DownloadQueueService
 
     public DownloadQueueService(
         YtDlpService ytDlp,
+        InstagramImageService instagramImages,
         HistoryService history,
         SettingsService settings)
     {
         _ytDlp = ytDlp;
+        _instagramImages = instagramImages;
         _history = history;
         _settings = settings;
         _concurrencyGate = new SemaphoreSlim(Math.Clamp(_settings.Current.MaxConcurrentDownloads, 1, 10));
@@ -136,7 +139,7 @@ public sealed class DownloadQueueService
                 });
 
                 var logBuffer = new Queue<string>(64);
-                var finalPath = await _ytDlp.DownloadAsync(item.Request, update =>
+                Action<YtDlpDownloadUpdate> handleUpdate = update =>
                 {
                     if (!string.IsNullOrEmpty(update.LogLine))
                     {
@@ -148,7 +151,11 @@ public sealed class DownloadQueueService
                         }
                     }
 
-                    if (string.IsNullOrEmpty(update.StatusText) && string.IsNullOrEmpty(update.FinalFilePath) && !update.IsPostProcessing && update.DownloadedBytes == 0)
+                    if (string.IsNullOrEmpty(update.StatusText) &&
+                        string.IsNullOrEmpty(update.FinalFilePath) &&
+                        !update.IsPostProcessing &&
+                        update.DownloadedBytes == 0 &&
+                        !update.ProgressPercentOverride.HasValue)
                         return;
 
                     RunOnUi(() =>
@@ -168,7 +175,12 @@ public sealed class DownloadQueueService
                             item.Status = DownloadStatus.Downloading;
                             if (update.DownloadedBytes > 0)
                                 item.DownloadedBytes = update.DownloadedBytes;
-                            if (update.TotalBytes > 0)
+                            if (update.ProgressPercentOverride.HasValue)
+                            {
+                                item.HasKnownTotal = true;
+                                item.ProgressPercent = Math.Clamp(update.ProgressPercentOverride.Value, 0, 100);
+                            }
+                            else if (update.TotalBytes > 0)
                             {
                                 item.TotalBytes = update.TotalBytes;
                                 item.HasKnownTotal = true;
@@ -186,7 +198,30 @@ public sealed class DownloadQueueService
                         item.NotifyMetricsChanged();
                         QueueStatsChanged?.Invoke();
                     });
-                }, cts.Token);
+                };
+
+                string finalPath;
+                if (item.Request.IsImageGallery || YtDlpService.IsInstagramUrl(item.Request.Url))
+                {
+                    finalPath = await _instagramImages.DownloadGalleryAsync(
+                        item.Request,
+                        handleUpdate,
+                        resolved =>
+                        {
+                            RunOnUi(() =>
+                            {
+                                var badge = resolved.IsImageGallery
+                                    ? $"图集 · {resolved.ImageItems.Count} 项"
+                                    : null;
+                                item.UpdateResolvedMetadata(resolved.Title, resolved.Thumbnail, resolved.Extractor, badge);
+                            });
+                        },
+                        cts.Token);
+                }
+                else
+                {
+                    finalPath = await _ytDlp.DownloadAsync(item.Request, handleUpdate, cts.Token);
+                }
 
                 string logSnapshot;
                 lock (logBuffer)
@@ -194,9 +229,21 @@ public sealed class DownloadQueueService
                 RunOnUi(() => item.LogSummary = logSnapshot);
 
                 long fileSize = item.TotalBytes;
-                if (!string.IsNullOrEmpty(finalPath) && File.Exists(finalPath))
+                if (!string.IsNullOrEmpty(finalPath))
                 {
-                    try { fileSize = new FileInfo(finalPath).Length; } catch { }
+                    if (File.Exists(finalPath))
+                    {
+                        try { fileSize = new FileInfo(finalPath).Length; } catch { }
+                    }
+                    else if (Directory.Exists(finalPath))
+                    {
+                        try
+                        {
+                            fileSize = Directory.EnumerateFiles(finalPath, "*", SearchOption.TopDirectoryOnly)
+                                .Sum(f => new FileInfo(f).Length);
+                        }
+                        catch { }
+                    }
                 }
 
                 RunOnUi(() =>
@@ -210,7 +257,7 @@ public sealed class DownloadQueueService
                         item.TotalBytes = fileSize;
                     if (!string.IsNullOrEmpty(finalPath))
                         item.OutputFilePath = finalPath;
-                    item.StatusMessage = "下载完成";
+                    item.StatusMessage = Directory.Exists(finalPath) ? "图集下载完成（已保存至子目录）" : "下载完成";
                     item.NotifyMetricsChanged();
                     QueueStatsChanged?.Invoke();
                 });
@@ -219,11 +266,11 @@ public sealed class DownloadQueueService
                 {
                     Title = item.Title,
                     Url = item.Request.Url,
-                    ThumbnailUrl = item.Request.ThumbnailUrl,
-                    Extractor = item.Request.Extractor,
-                    FormatSummary = item.Request.FormatSummary,
+                    ThumbnailUrl = item.ThumbnailUrl,
+                    Extractor = item.SourceBadge,
+                    FormatSummary = item.FormatBadge,
                     FilePath = finalPath,
-                    OutputDirectory = item.Request.OutputDirectory,
+                    OutputDirectory = Directory.Exists(finalPath) ? finalPath : item.Request.OutputDirectory,
                     FileSizeBytes = fileSize,
                     CompletedAt = DateTime.Now
                 });

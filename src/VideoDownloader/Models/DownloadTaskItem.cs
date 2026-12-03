@@ -64,15 +64,48 @@ public sealed partial class DownloadTaskItem : ObservableObject
     [ObservableProperty]
     private string _logSummary = string.Empty;
 
+    private string? _resolvedTitle;
+    private string? _resolvedThumbnailUrl;
+    private string? _resolvedFormatBadge;
+    private string? _resolvedSourceBadge;
+
     public DownloadTaskItem(DownloadRequest request)
     {
         Request = request;
     }
 
-    public string Title => string.IsNullOrWhiteSpace(Request.Title) ? Request.Url : Request.Title;
-    public string ThumbnailUrl => Request.ThumbnailUrl;
-    public string FormatBadge => Request.FormatSummary;
-    public string SourceBadge => string.IsNullOrWhiteSpace(Request.Extractor) ? "视频" : Request.Extractor;
+    public string Title => !string.IsNullOrWhiteSpace(_resolvedTitle)
+        ? _resolvedTitle
+        : (string.IsNullOrWhiteSpace(Request.Title) ? Request.Url : Request.Title);
+
+    public string ThumbnailUrl => !string.IsNullOrWhiteSpace(_resolvedThumbnailUrl)
+        ? _resolvedThumbnailUrl
+        : Request.ThumbnailUrl;
+
+    public string FormatBadge => !string.IsNullOrWhiteSpace(_resolvedFormatBadge)
+        ? _resolvedFormatBadge
+        : Request.FormatSummary;
+
+    public string SourceBadge => !string.IsNullOrWhiteSpace(_resolvedSourceBadge)
+        ? _resolvedSourceBadge
+        : (string.IsNullOrWhiteSpace(Request.Extractor) ? "视频" : Request.Extractor);
+
+    public void UpdateResolvedMetadata(string? title, string? thumbnailUrl, string? extractor, string? formatBadge)
+    {
+        if (!string.IsNullOrWhiteSpace(title))
+            _resolvedTitle = title;
+        if (!string.IsNullOrWhiteSpace(thumbnailUrl))
+            _resolvedThumbnailUrl = thumbnailUrl;
+        if (!string.IsNullOrWhiteSpace(extractor))
+            _resolvedSourceBadge = extractor;
+        if (!string.IsNullOrWhiteSpace(formatBadge))
+            _resolvedFormatBadge = formatBadge;
+
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(ThumbnailUrl));
+        OnPropertyChanged(nameof(SourceBadge));
+        OnPropertyChanged(nameof(FormatBadge));
+    }
 
     public bool IsActive => Status is DownloadStatus.Queued or DownloadStatus.Downloading or DownloadStatus.PostProcessing;
     public bool CanCancel => Status is DownloadStatus.Queued or DownloadStatus.Downloading or DownloadStatus.PostProcessing;

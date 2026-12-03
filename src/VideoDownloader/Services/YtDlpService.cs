@@ -16,7 +16,8 @@ public readonly record struct YtDlpDownloadUpdate(
     double? EtaSeconds,
     string StatusText,
     string? FinalFilePath,
-    string? LogLine = null);
+    string? LogLine = null,
+    double? ProgressPercentOverride = null);
 
 public sealed partial class YtDlpService
 {
@@ -51,6 +52,21 @@ public sealed partial class YtDlpService
                url.Contains("list=RD", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static bool IsInstagramUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+            return false;
+
+        var host = uri.Host;
+        return host.Equals("instagram.com", StringComparison.OrdinalIgnoreCase) ||
+               host.EndsWith(".instagram.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("instagr.am", StringComparison.OrdinalIgnoreCase) ||
+               host.EndsWith(".instagr.am", StringComparison.OrdinalIgnoreCase);
+    }
+
     public async Task<VideoInfo> ExtractInfoAsync(
         string url,
         PlaylistParseMode playlistMode,
@@ -67,10 +83,13 @@ public sealed partial class YtDlpService
                        ?? throw new InvalidOperationException("未找到 yt-dlp 引擎，请等待自动安装完成或在「设置」页安装。");
 
         var trimmedUrl = url.Trim();
+        var isInstagram = IsInstagramUrl(trimmedUrl);
         var psi = CreateBaseStartInfo(ytDlpExe);
         psi.ArgumentList.Add("--dump-single-json");
         psi.ArgumentList.Add("--no-warnings");
         psi.ArgumentList.Add("--no-check-formats");
+        if (isInstagram)
+            psi.ArgumentList.Add("--ignore-no-formats-error");
 
         // Determine playlist behavior cleanly
         var effectiveMode = playlistMode;
@@ -81,7 +100,12 @@ public sealed partial class YtDlpService
             effectiveMode = PlaylistParseMode.SingleVideoOnly;
         }
 
-        if (effectiveMode == PlaylistParseMode.SingleVideoOnly)
+        if (isInstagram)
+        {
+            // Do not pass --flat-playlist for Instagram so carousel photo/video entries include full thumbnails & formats
+            psi.ArgumentList.Add("--ignore-errors");
+        }
+        else if (effectiveMode == PlaylistParseMode.SingleVideoOnly)
         {
             psi.ArgumentList.Add("--no-playlist");
         }
@@ -718,6 +742,15 @@ public sealed partial class YtDlpService
             return "该视频或播放列表（如 list=LL 赞过的视频）为私有内容。请点击「网页登录」登录对应账号提取 Cookies，或切换为「仅当前视频」。";
         }
 
+        if (IsInstagramUrl(url) &&
+            (stderr.Contains("login required", StringComparison.OrdinalIgnoreCase) ||
+             stderr.Contains("rate-limit", StringComparison.OrdinalIgnoreCase) ||
+             stderr.Contains("not available", StringComparison.OrdinalIgnoreCase) ||
+             stderr.Contains("empty media response", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "Instagram 需要登录态或触发了频率限制。请点击「网页登录」登录 Instagram 账号后提取 Cookies 再重试。";
+        }
+
         if (stderr.Contains("Unsupported URL", StringComparison.OrdinalIgnoreCase))
         {
             return $"不支持该链接格式：{rawErr}";
@@ -755,11 +788,18 @@ public sealed partial class YtDlpService
         CollectSubtitleLangs(root, "subtitles", subLangs);
         CollectSubtitleLangs(root, "automatic_captions", subLangs);
 
-        // Check playlist
+        bool isInstagram = extractor.Contains("Instagram", StringComparison.OrdinalIgnoreCase) ||
+                           IsInstagramUrl(webpageUrl) ||
+                           IsInstagramUrl(fallbackUrl);
+
+        // Check playlist / Instagram carousel
         if (root.TryGetProperty("entries", out var entriesEl) && entriesEl.ValueKind == JsonValueKind.Array)
         {
             var playlistItems = new List<PlaylistEntryItem>();
+            var imageItems = new List<ImageMediaItem>();
+            int imageCount = 0;
             int idx = 1;
+
             foreach (var entry in entriesEl.EnumerateArray())
             {
                 if (entry.ValueKind != JsonValueKind.Object)
@@ -770,29 +810,58 @@ public sealed partial class YtDlpService
                 var eUrl = GetString(entry, "webpage_url") ?? GetString(entry, "url") ?? string.Empty;
                 var eDur = GetDouble(entry, "duration") ?? 0;
                 var eUp = GetString(entry, "uploader") ?? GetString(entry, "channel") ?? string.Empty;
+                var eThumb = ExtractBestImageUrl(entry);
 
-                if (string.IsNullOrEmpty(thumbnail))
+                if (string.IsNullOrEmpty(thumbnail) && !string.IsNullOrEmpty(eThumb))
+                    thumbnail = eThumb;
+
+                bool entryHasVideo = HasPlayableVideoFormats(entry);
+                if (isInstagram)
                 {
-                    thumbnail = GetString(entry, "thumbnail") ?? string.Empty;
-                    if (string.IsNullOrEmpty(thumbnail) &&
-                        entry.TryGetProperty("thumbnails", out var thumbs) &&
-                        thumbs.ValueKind == JsonValueKind.Array &&
-                        thumbs.GetArrayLength() > 0)
+                    if (!entryHasVideo && !string.IsNullOrEmpty(eThumb))
                     {
-                        thumbnail = GetString(thumbs[thumbs.GetArrayLength() - 1], "url") ?? string.Empty;
+                        imageCount++;
+                        imageItems.Add(new ImageMediaItem
+                        {
+                            Index = idx,
+                            Id = eId,
+                            MediaUrl = eThumb,
+                            IsVideo = false,
+                            Title = string.IsNullOrWhiteSpace(eId) ? $"图片 {idx}" : $"图片 {idx} ({eId})"
+                        });
+                    }
+                    else if (entryHasVideo)
+                    {
+                        var videoPageUrl = !string.IsNullOrEmpty(eUrl)
+                            ? eUrl
+                            : (!string.IsNullOrEmpty(eId) ? $"https://www.instagram.com/p/{eId}/" : webpageUrl);
+                        imageItems.Add(new ImageMediaItem
+                        {
+                            Index = idx,
+                            Id = eId,
+                            MediaUrl = eThumb,
+                            IsVideo = true,
+                            VideoPageUrl = videoPageUrl,
+                            Title = string.IsNullOrWhiteSpace(eId) ? $"视频 {idx}" : $"视频 {idx} ({eId})"
+                        });
                     }
                 }
 
                 playlistItems.Add(new PlaylistEntryItem
                 {
-                    Index = idx++,
+                    Index = idx,
                     Id = eId,
-                    Title = eTitle,
+                    Title = isInstagram && !entryHasVideo
+                        ? (string.IsNullOrWhiteSpace(eId) ? $"图片 #{idx}" : $"图片 #{idx} · {eId}")
+                        : eTitle,
                     Url = eUrl,
                     Duration = eDur,
                     Uploader = eUp
                 });
+                idx++;
             }
+
+            bool isGallery = isInstagram && imageCount > 0 && imageItems.Count > 0;
 
             return new VideoInfo
             {
@@ -807,9 +876,11 @@ public sealed partial class YtDlpService
                 LikeCount = likeCount,
                 UploadDate = uploadDate,
                 Description = description,
-                IsPlaylist = true,
+                IsPlaylist = !isGallery,
+                IsImageGallery = isGallery,
                 PlaylistCount = playlistItems.Count,
                 PlaylistEntries = playlistItems,
+                ImageItems = isGallery ? imageItems : [],
                 BestFormatId = bestFormatId
             };
         }
@@ -853,6 +924,55 @@ public sealed partial class YtDlpService
             }
         }
 
+        // Single Instagram photo post (no video formats, but has image thumbnail)
+        if (isInstagram && formats.Count == 0)
+        {
+            var singleImageUrl = ExtractBestImageUrl(root);
+            if (!string.IsNullOrEmpty(singleImageUrl))
+            {
+                var singleItem = new ImageMediaItem
+                {
+                    Index = 1,
+                    Id = videoId,
+                    MediaUrl = singleImageUrl,
+                    IsVideo = false,
+                    Title = string.IsNullOrWhiteSpace(videoId) ? "图片 1" : $"图片 1 ({videoId})"
+                };
+
+                return new VideoInfo
+                {
+                    Title = title,
+                    Uploader = uploader,
+                    Duration = 0,
+                    Thumbnail = singleImageUrl,
+                    WebpageUrl = webpageUrl,
+                    Extractor = extractor,
+                    VideoId = videoId,
+                    ViewCount = viewCount,
+                    LikeCount = likeCount,
+                    UploadDate = uploadDate,
+                    Description = description,
+                    IsLive = false,
+                    IsPlaylist = false,
+                    IsImageGallery = true,
+                    PlaylistCount = 1,
+                    PlaylistEntries =
+                    [
+                        new PlaylistEntryItem
+                        {
+                            Index = 1,
+                            Id = videoId,
+                            Title = string.IsNullOrWhiteSpace(videoId) ? "图片 #1" : $"图片 #1 · {videoId}",
+                            Url = webpageUrl,
+                            Uploader = uploader
+                        }
+                    ],
+                    ImageItems = [singleItem],
+                    BestFormatId = bestFormatId
+                };
+            }
+        }
+
         MarkRecommendedFormats(formats, bestFormatId);
 
         return new VideoInfo
@@ -875,6 +995,58 @@ public sealed partial class YtDlpService
             AvailableSubtitleLangs = subLangs,
             ChapterCount = chapterCount
         };
+    }
+
+    private static bool HasPlayableVideoFormats(JsonElement el)
+    {
+        if (!el.TryGetProperty("formats", out var fmtsEl) || fmtsEl.ValueKind != JsonValueKind.Array)
+            return false;
+
+        foreach (var f in fmtsEl.EnumerateArray())
+        {
+            if (f.ValueKind != JsonValueKind.Object)
+                continue;
+            var vcodec = GetString(f, "vcodec") ?? string.Empty;
+            if (!string.IsNullOrEmpty(vcodec) && !vcodec.Equals("none", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static string ExtractBestImageUrl(JsonElement el)
+    {
+        var topThumb = GetString(el, "thumbnail");
+        if (!string.IsNullOrWhiteSpace(topThumb))
+            return topThumb;
+
+        if (el.TryGetProperty("thumbnails", out var thumbs) &&
+            thumbs.ValueKind == JsonValueKind.Array &&
+            thumbs.GetArrayLength() > 0)
+        {
+            string? bestUrl = null;
+            int bestPixels = -1;
+            foreach (var t in thumbs.EnumerateArray())
+            {
+                var u = GetString(t, "url");
+                if (string.IsNullOrWhiteSpace(u))
+                    continue;
+
+                int w = GetInt(t, "width") ?? 0;
+                int h = GetInt(t, "height") ?? 0;
+                int pixels = w * h;
+                if (pixels > bestPixels || (pixels == bestPixels && bestPixels <= 0))
+                {
+                    bestPixels = pixels;
+                    bestUrl = u;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(bestUrl))
+                return bestUrl;
+        }
+
+        return string.Empty;
     }
 
     private static void CollectSubtitleLangs(JsonElement root, string prop, List<string> target)

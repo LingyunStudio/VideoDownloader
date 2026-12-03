@@ -59,10 +59,12 @@ public sealed partial class HistoryViewModel : ObservableObject
 
         try
         {
-            if (!string.IsNullOrEmpty(entry.FilePath) && File.Exists(entry.FilePath))
+            if (!string.IsNullOrEmpty(entry.FilePath) && Directory.Exists(entry.FilePath))
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{entry.FilePath}\"") { UseShellExecute = true });
+            else if (!string.IsNullOrEmpty(entry.FilePath) && File.Exists(entry.FilePath))
                 Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{entry.FilePath}\"") { UseShellExecute = true });
             else if (!string.IsNullOrEmpty(entry.OutputDirectory) && Directory.Exists(entry.OutputDirectory))
-                Process.Start(new ProcessStartInfo("explorer.exe", entry.OutputDirectory) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{entry.OutputDirectory}\"") { UseShellExecute = true });
         }
         catch (Exception ex)
         {

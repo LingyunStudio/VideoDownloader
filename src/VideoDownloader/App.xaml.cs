@@ -15,6 +15,7 @@ public partial class App : Application
     public CookieManagerService CookieManagerService { get; }
     public AppUpdaterService AppUpdaterService { get; }
     public YtDlpService YtDlpService { get; }
+    public InstagramImageService InstagramImageService { get; }
     public DownloadQueueService DownloadQueueService { get; }
 
     public MainViewModel MainViewModel { get; }
@@ -48,7 +49,8 @@ public partial class App : Application
         CookieManagerService = new CookieManagerService();
         AppUpdaterService = new AppUpdaterService();
         YtDlpService = new YtDlpService(ToolManagerService);
-        DownloadQueueService = new DownloadQueueService(YtDlpService, HistoryService, SettingsService);
+        InstagramImageService = new InstagramImageService(YtDlpService);
+        DownloadQueueService = new DownloadQueueService(YtDlpService, InstagramImageService, HistoryService, SettingsService);
 
         MainViewModel = new MainViewModel(DownloadQueueService, ToolManagerService);
         HomeViewModel = new HomeViewModel(YtDlpService, DownloadQueueService, SettingsService, ToolManagerService, CookieManagerService);

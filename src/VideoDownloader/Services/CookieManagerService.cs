@@ -10,7 +10,8 @@ public readonly record struct CookieFileInspection(
     int TotalCookies,
     bool HasYouTubeAuth,
     bool HasBilibiliAuth,
-    DateTime? LastUpdated)
+    DateTime? LastUpdated,
+    bool HasInstagramAuth = false)
 {
     public string StatusSummary
     {
@@ -19,9 +20,10 @@ public readonly record struct CookieFileInspection(
             if (!Exists || TotalCookies == 0)
                 return "尚未提取 Cookies，点击右侧「网页登录」一次登录即可长期使用";
 
-            var sites = new List<string>(3);
+            var sites = new List<string>(4);
             if (HasYouTubeAuth) sites.Add("YouTube ✓");
             if (HasBilibiliAuth) sites.Add("Bilibili ✓");
+            if (HasInstagramAuth) sites.Add("Instagram ✓");
             var siteText = sites.Count > 0 ? $"（{string.Join(" · ", sites)}）" : string.Empty;
             return $"已就绪 · {TotalCookies} 条记录{siteText}";
         }
@@ -83,6 +85,7 @@ public sealed class CookieManagerService
         int count = 0;
         bool hasYt = false;
         bool hasBili = false;
+        bool hasIg = false;
 
         try
         {
@@ -113,9 +116,15 @@ public sealed class CookieManagerService
                 {
                     hasBili = true;
                 }
+
+                if (domain.Contains("instagram.com", StringComparison.OrdinalIgnoreCase) &&
+                    name.Equals("sessionid", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasIg = true;
+                }
             }
 
-            return new CookieFileInspection(true, count, hasYt, hasBili, File.GetLastWriteTime(path));
+            return new CookieFileInspection(true, count, hasYt, hasBili, File.GetLastWriteTime(path), hasIg);
         }
         catch (Exception ex)
         {

@@ -14,6 +14,11 @@ public sealed class DownloadRequest
     public string Title { get; init; } = string.Empty;
     public string ThumbnailUrl { get; init; } = string.Empty;
     public string Extractor { get; init; } = string.Empty;
+    public string PostId { get; init; } = string.Empty;
+
+    // Image Gallery (e.g. Instagram photos / carousels)
+    public bool IsImageGallery { get; init; }
+    public List<ImageMediaItem> ImageItems { get; init; } = [];
 
     // Output & File
     public string OutputDirectory { get; init; } = string.Empty;

@@ -658,7 +658,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="220" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="播放列表条目预览" Style="{StaticResource SectionHeaderTextStyle}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="0" Text="列表 / 图集条目预览" Style="{StaticResource SectionHeaderTextStyle}" VerticalAlignment="Center" />
                                 <TextBox Grid.Column="1"
                                          PlaceholderText="下载范围，如 1-5,8,10:20"
                                          Text="{x:Bind ViewModel.PlaylistItems, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
